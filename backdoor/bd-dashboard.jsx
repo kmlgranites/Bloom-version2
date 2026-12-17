@@ -65,6 +65,10 @@ function CLogo({ co, size }) {
 }
 Object.assign(window, { CLogo, D_LOGO, TSwitch });
 
+const D_SAVED_CLOSED = [
+  { id:"s-closed1", role:"Staff Engineer, Billing", co:"Brex", match:84, posted:"9 days ago", location:"Remote, US", setting:"Remote", comp:"$190–235k", why:"Billing systems at scale", closed:true },
+];
+const D_SAVED_SEED = ["m3","m6","m9"];
 const D_MATCHES = [
   { id:"m1", role:"Senior Software Engineer, Platform", co:"Figma", match:92, posted:"2h ago", location:"San Francisco, CA", setting:"Hybrid", comp:"$185–230k", why:"Matches your target role and Node.js + Postgres stack" },
   { id:"m2", role:"Backend Engineer, Payments", co:"Plaid", match:90, posted:"5h ago", location:"Remote, US", setting:"Remote", comp:"$170–210k", why:"Payments experience at Groww and Cred" },
@@ -2867,11 +2871,13 @@ function SettingsView({ st, set, onBack, title, initialSub, onSignOut, onGoProfi
   );
 }
 
-function MatchDetailPanel({ m, isAuto, paused, onClose, onApply, onSkip }) {
-  const [saved, setSaved] = React.useState(false);
+function MatchDetailPanel({ m, isAuto, paused, onClose, onApply, onSkip, saved: savedP, onToggleSave }) {
+  const [savedL, setSavedL] = React.useState(false);
+  const saved = onToggleSave ? !!savedP : savedL;
+  const setSaved = onToggleSave ? (()=>onToggleSave()) : setSavedL;
   const [more, setMore] = React.useState(false);
   const [shown, setShown] = React.useState(false);
-  React.useEffect(()=>{ setMore(false); setSaved(false); }, [m.id]);
+  React.useEffect(()=>{ setMore(false); if (!onToggleSave) setSavedL(false); }, [m.id]);
   React.useEffect(()=>{ requestAnimationFrame(()=>setShown(true)); const h=e=>{ if(e.key==="Escape") onClose(); }; window.addEventListener("keydown",h); return ()=>window.removeEventListener("keydown",h); }, []);
   const level = m.match>=88 ? "Experienced" : m.match>=78 ? "Mid Level" : "Entry Level";
   const years = m.match>=88 ? "5+ years experience" : m.match>=78 ? "3+ years experience" : "2+ years experience";
@@ -3280,6 +3286,16 @@ function Dashboard({ st, set, onSignOut }) {
   const [recapOpen, setRecapOpen] = React.useState(true);
   const [skipFor, setSkipFor] = React.useState(null);
   const [matchPanel, setMatchPanel] = React.useState(null);
+  const [savedIds, setSavedIds] = React.useState(()=>new Set(window.BLOOM_DODO ? D_SAVED_SEED : []));
+  const [savedClosed, setSavedClosed] = React.useState(window.BLOOM_DODO ? D_SAVED_CLOSED : []);
+  const isSaved = m => savedIds.has(m.id);
+  const toggleSave = (m, quiet) => {
+    const on = !savedIds.has(m.id);
+    setSavedIds(prev => { const n = new Set(prev); on ? n.add(m.id) : n.delete(m.id); return n; });
+    if (!quiet) setToast({ msg: on ? `Saved ${m.co}. Find it in the Saved tab.` : `Removed ${m.co} from Saved`,
+      undo: ()=>setSavedIds(prev => { const n = new Set(prev); on ? n.delete(m.id) : n.add(m.id); return n; }) });
+  };
+  const removeClosed = m => { setSavedClosed(l=>l.filter(x=>x.id!==m.id)); setToast({ msg:`Removed ${m.co} from Saved`, undo:()=>setSavedClosed(l=>[...l, m]) }); };
   const used = st.freeUsed || 0;
   const setUsed = v => set({ freeUsed: typeof v === "function" ? v(st.freeUsed || 0) : v });
   const plan = st.plan || "free";
@@ -3355,7 +3371,7 @@ function Dashboard({ st, set, onSignOut }) {
   const [loadingMore, setLoadingMore] = React.useState(false);
   const setPage = () => setShown(LOAD_STEP);
   React.useEffect(()=>{ const need = jobsRaw.some(j=>j.status==="Needs you" || j.status==="Failed");
-    setTab(st.mode==="auto" || window.BLOOM_DODO ? "All" : need ? "Needs you" : "To review"); setPage(0); }, [st.mode]);
+    setTab(st.mode==="auto" ? "All" : window.BLOOM_DODO ? "To review" : need ? "Needs you" : "To review"); setPage(0); }, [st.mode]);
   React.useEffect(()=>{ setShown(LOAD_STEP); }, [tab, dateRange, q, sortBy]);
   const matchRows = matches.map((m,i)=>({ co:m.co, role:m.role, status:"Matched", statusTone:"teal", matchPct:m.match, applied:m.posted, _match:m, _rank:i }));
   const D_RANGE_H = {"Last 6 hours":6, "Last 24 hours":24, "Last 7 days":168, "Last 14 days":336, "Last 30 days":720};
@@ -3364,18 +3380,25 @@ function Dashboard({ st, set, onSignOut }) {
   const maxH = D_RANGE_H[dateRange];
   const inRange = j => maxH == null || dAgeH(j.applied) <= maxH;
   const isManualList = st.mode!=="auto";
-  const TABS = isManualList ? ["All","Needs you","To review","Applied"] : ["All","Applied","Failed"];
+  const SEP = !!window.BLOOM_DODO && isManualList; // To review = matches (own API); All = applications only
+  const TABS = isManualList ? (SEP ? ["To review","Saved","Needs you","Applied","All"] : ["All","Needs you","To review","Applied"]) : ["All","Applied","Failed"];
+  const tabLabel = t => SEP && t==="All" ? "All applications" : t;
   const inTab = (t, j) => t==="Needs you" ? (j.status==="Needs you" || j.status==="Failed") : t==="Failed" ? j.status==="Failed" : t==="Applied" ? (j.status==="Submitting" || j.status==="Submitted") : true;
   const appRows = jobs.filter(inRange);
   const reviewRows = isManualList ? matchRows : [];
-  ["All","Needs you","Applied","Failed"].forEach(t => counts[t] = t==="All" ? appRows.length + reviewRows.length : appRows.filter(j=>inTab(t,j)).length);
+  ["All","Needs you","Applied","Failed"].forEach(t => counts[t] = t==="All" ? appRows.length + (SEP ? 0 : reviewRows.length) : appRows.filter(j=>inTab(t,j)).length);
   counts["To review"] = reviewRows.length;
+  const savedRows = SEP ? [
+    ...matchRows.filter(r=>isSaved(r._match)).map(r=>({ ...r, _saved:true })),
+    ...savedClosed.map(m=>({ co:m.co, role:m.role, status:"No longer available", statusTone:"grey", matchPct:m.match, applied:m.posted, _match:m, _saved:true, _closed:true })),
+  ] : [];
+  counts["Saved"] = savedRows.length;
   const pri = s => s==="Needs you" ? 0 : 2;
   const apps0 = tab==="All" ? appRows : appRows.filter(j=>inTab(tab,j));
   const appsSorted = tab==="All" ? [...apps0].sort((a,b)=>pri(a.status)-pri(b.status)) : apps0;
   const totalMatchRows = reviewRows.length;
-  const allRows0 = tab==="To review" ? reviewRows
-    : tab==="All" ? [...appsSorted.filter(j=>j.status==="Needs you"), ...reviewRows, ...appsSorted.filter(j=>j.status!=="Needs you")]
+  const allRows0 = tab==="To review" ? reviewRows : tab==="Saved" ? savedRows
+    : tab==="All" ? (SEP ? appsSorted : [...appsSorted.filter(j=>j.status==="Needs you"), ...reviewRows, ...appsSorted.filter(j=>j.status!=="Needs you")])
     : appsSorted;
   const ql = q.trim().toLowerCase();
   const allRows = allRows0.filter(j => !ql || (j.co+" "+j.role).toLowerCase().includes(ql));
@@ -3388,17 +3411,21 @@ function Dashboard({ st, set, onSignOut }) {
   const shownMatchRows = rows.filter(r=>r._match);
   const renderFilters = pad => (
             <div style={{display:"flex", alignItems:"flex-end", justifyContent:"space-between", gap:16, padding:pad, flexWrap:"wrap", borderBottom:`1px solid ${dT.hairline}`}}>
-              <div role="tablist" aria-label="Applications" style={{display:"flex", gap:26, flexWrap:"wrap", alignSelf:"stretch", alignItems:"flex-end"}}>
-                {TABS.map(t=>{
+              <div role="tablist" aria-label="Applications" style={{display:"flex", gap: SEP ? 22 : 26, flexWrap: SEP ? "nowrap" : "wrap", alignSelf:"stretch", alignItems:"flex-end",
+                ...(SEP ? {overflowX:"auto", scrollbarWidth:"none", maxWidth:"100%", minWidth:0, flex:"0 1 auto"} : {})}}>
+                {TABS.map((t,ti)=>{
                   const on = tab===t, alert = t==="Needs you" && counts[t]>0;
                   return (
-                    <button key={t} role="tab" aria-selected={on} onClick={()=>setTab(t)} style={{display:"flex", alignItems:"center", gap:7,
+                    <React.Fragment key={t}>
+                    {SEP && ti===2 && <span aria-hidden="true" style={{width:1, height:18, flexShrink:0, background:dT.hairline, alignSelf:"center", marginBottom:8}}/>}
+                    <button role="tab" aria-selected={on} onClick={()=>setTab(t)} style={{display:"flex", alignItems:"center", gap:7, flexShrink:0,
                       padding:"6px 0 13px", marginBottom:-1, background:"transparent", border:"none", borderBottom:`2px solid ${on ? dT.ink : "transparent"}`,
                       fontFamily:dFB, fontSize:14, fontWeight: on ? 700 : 600, color: on ? dT.ink : "#5B6573", cursor:"pointer", whiteSpace:"nowrap"}}>
-                      {t}
+                      {tabLabel(t)}
                       <span style={{fontSize:12.5, fontWeight:800, minWidth:20, height:20, padding:"0 6px", borderRadius:999, display:"inline-grid", placeItems:"center", boxSizing:"border-box",
                         background: alert ? "#FBEFCB" : on ? "#E6F0F1" : "#F1F3F4", color: alert ? "#7A5A00" : on ? dT.ink : "#5B6573"}}>{counts[t]}</span>
                     </button>
+                    </React.Fragment>
                   );
                 })}
               </div>
@@ -3422,6 +3449,7 @@ function Dashboard({ st, set, onSignOut }) {
     ? <React.Fragment>No applications in the {dateRange.toLowerCase()}. <button onClick={()=>setDateRange("All time")} style={{border:"none", background:"none", padding:0, cursor:"pointer", fontFamily:"inherit", fontSize:"inherit", fontWeight:700, color:"#0A6E6E", textDecoration:"underline"}}>Show all time</button></React.Fragment>
     : ql ? <React.Fragment>No results for "{q}". <button onClick={()=>setQ("")} style={{border:"none", background:"none", padding:0, cursor:"pointer", fontFamily:"inherit", fontSize:"inherit", fontWeight:700, color:"#0A6E6E", textDecoration:"underline"}}>Clear search</button></React.Fragment>
     : tab==="To review" ? "No new matches to review. Bloom adds more as it finds them."
+    : tab==="Saved" ? "No saved jobs yet. Tap the bookmark on any match to keep it here."
     : tab==="Applied" ? "Nothing sent yet."
     : tab==="Failed" ? "Nothing failed. Bloom only sends applications it can answer completely."
     : tab==="Needs you" ? "Nothing needs you right now. Bloom will ping you if an employer asks something new." : tab==="All" ? "No applications yet." : "No applications match this filter.";
@@ -3626,7 +3654,7 @@ function Dashboard({ st, set, onSignOut }) {
               })()}
               {[
                 { k:"sent", label:"Applications submitted", n: hasData ? jobs.filter(j=>j.status==="Submitted").length : 0, tab:"Applied" },
-                { k:"found", label:"Job matches found", n: hasData ? 136 : 0, tab:"All" }, // demo total: jobs Bloom scanned that fit the user's settings
+                { k:"found", label:"Job matches found", n: hasData ? 136 : 0, tab: SEP ? "To review" : "All" }, // demo total: jobs Bloom scanned that fit the user's settings
               ].map(c=>(
                 <button key={c.k} onClick={()=>{ setMainTab("applications"); setTab(c.tab); }}
                   style={{...D_STAT, textAlign:"left", cursor:"pointer", padding:"20px 20px", minHeight:92, display:"flex", flexDirection:"column", gap:4, fontFamily:dFB}}>
@@ -3677,6 +3705,16 @@ function Dashboard({ st, set, onSignOut }) {
             {renderFilters("14px 20px 0")}
 
             <div>
+              {SEP && tab==="To review" && needAll>0 && (
+                <div role="status" style={{display:"flex", alignItems:"center", justifyContent:"space-between", gap:12, flexWrap:"wrap", padding:"11px 20px", background:"#FDF6E3", borderBottom:`1px solid ${dT.hairline}`}}>
+                  <span style={{display:"flex", alignItems:"center", gap:8, fontSize:14, fontWeight:600, color:"#6B4A00"}}>
+                    <span style={{width:7, height:7, borderRadius:"50%", background:"#E0A21B", flexShrink:0}}/>
+                    {needAll} application{needAll===1 ? "" : "s"} need{needAll===1 ? "s" : ""} your answers
+                  </span>
+                  <button onClick={()=>setTab("Needs you")} style={{display:"inline-flex", alignItems:"center", gap:6, padding:"6px 14px", borderRadius:999, background:"#fff",
+                    border:"1px solid #EAD9A8", fontFamily:dFB, fontSize:13.5, fontWeight:700, color:"#6B4A00", cursor:"pointer", whiteSpace:"nowrap"}}>View →</button>
+                </div>
+              )}
               {tab==="To review" && !paused && rows.length>0 && (()=>{
                 const cap = n => paid ? n : Math.min(n, Math.max(left,0));
                 const shown = rows.map(r=>r._match), n = cap(shown.length);
@@ -3751,12 +3789,13 @@ function Dashboard({ st, set, onSignOut }) {
                     </div>
                     );
                   })()}
-                  <div onClick={e=>{ if(e.target.closest("button")) return; j._match ? setMatchPanel(j._match) : openReview(j); }} className="m-row" style={{display:"grid", gridTemplateColumns:"minmax(0,1.6fr) minmax(0,.8fr) minmax(260px,1.5fr)", gap:12,
+                  <div onClick={e=>{ if(e.target.closest("button")) return; j._closed ? null : j._match ? setMatchPanel(j._match) : openReview(j); }} className="m-row" style={{display:"grid", gridTemplateColumns:"minmax(0,1.6fr) minmax(0,.8fr) minmax(260px,1.5fr)", gap:12,
                     padding:"16px 20px", borderBottom:`1px solid ${dT.hairline}`, alignItems:"center", fontSize:14.5, cursor:"pointer"}}>
                     <div style={{display:"flex", alignItems:"center", gap:10, minWidth:0}}>
                       <CLogo co={j.co}/>
                       <div style={{minWidth:0}}>
-                        <div style={{fontSize:15.5, fontWeight:700, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>{j.co}</div>
+                        <div style={{fontSize:15.5, fontWeight:700, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", display:"flex", alignItems:"center", gap:6}}>{j.co}
+                          </div>
                         <div style={{fontSize:14, color:dT.muted, fontWeight:500, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", marginTop:2}}>{j.role}{j._match ? <span style={{fontWeight:500}}> · Posted {j.applied||"recently"}</span> : null}</div>
                       </div>
                     </div>
@@ -3769,9 +3808,25 @@ function Dashboard({ st, set, onSignOut }) {
                         const btn = (label, onClick, kind) => { const k = kind===true ? "apply" : kind || "ghost"; const S = {apply:["#fff",dT.ink,`1.5px solid ${dT.ink}`], amber:["#FBEFCB","#7A5A00","1.5px solid #F0D88A"], ghost:["transparent",dT.muted,"1.5px solid transparent"]}[k];
                           return <button onClick={onClick} style={{padding:"9px 18px", borderRadius:999, whiteSpace:"nowrap", cursor:"pointer",
                           fontFamily:dFB, fontSize:14, fontWeight:700, background:S[0], color:S[1], border:S[2]}}>{label}</button>; };
+                        if (j._closed) return (
+                          <span style={{display:"inline-flex", alignItems:"center", gap:8}}>
+                            {btn("Remove", ()=>removeClosed(j._match))}
+                            {pill()}
+                          </span>
+                        );
+                        if (j._match && j._saved) return (
+                          <span style={{display:"inline-flex", gap:6}}>
+                            {btn("Unsave", ()=>toggleSave(j._match))}
+                            {btn("Apply", ()=>applyMatch(j._match), true)}
+                          </span>
+                        );
                         if (j._match) return (
                           <React.Fragment>
-                            <span style={{display:"inline-flex", gap:6}}>
+                            <span style={{display:"inline-flex", gap:6, alignItems:"center"}}>
+                              {SEP && <button onClick={()=>toggleSave(j._match)} aria-pressed={isSaved(j._match)} aria-label={isSaved(j._match) ? `Unsave ${j.co}` : `Save ${j.co}`} title={isSaved(j._match) ? "Saved" : "Save for later"}
+                                style={{width:38, height:38, borderRadius:999, border:"1.5px solid transparent", background:"transparent", cursor:"pointer", display:"grid", placeItems:"center", color: isSaved(j._match) ? dT.ink : dT.muted}}>
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill={isSaved(j._match) ? dT.ink : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.5.87l-4.5-2.58a2 2 0 0 0-2 0l-4.5 2.58A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z"/></svg>
+                              </button>}
                               {btn("Decline", ()=>skipMatch(j._match, "Not interested"))}
                               {btn("Apply", ()=>applyMatch(j._match), true)}
                             </span>
@@ -3897,6 +3952,7 @@ function Dashboard({ st, set, onSignOut }) {
             </div>
           )}
           {matchPanel && <MatchDetailPanel m={matchPanel} isAuto={isAuto} paused={paused}
+            {...(SEP ? { saved:isSaved(matchPanel), onToggleSave:()=>toggleSave(matchPanel) } : {})}
             onClose={()=>setMatchPanel(null)}
             onApply={()=>{ applyMatch(matchPanel); setMatchPanel(null); }}
             onSkip={()=>{ skipMatch(matchPanel, "Skipped from details"); setMatchPanel(null); }}/>}
